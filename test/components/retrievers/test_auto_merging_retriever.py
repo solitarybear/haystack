@@ -367,3 +367,58 @@ class TestAutoMergingRetriever:
         result = retriever.run([leaf, leaf])
 
         assert [doc.id for doc in result["documents"]] == ["a"]
+
+    def test_run_merged_parent_keeps_best_child_score_and_rank(self, in_memory_doc_store):
+        in_memory_doc_store.write_documents(
+            [
+                Document(id="p", content="ab", meta={"__children_ids": ["a", "b"], "__level": 0, "__block_size": 2}),
+                Document(
+                    id="q", content="cde", meta={"__children_ids": ["c", "d", "e"], "__level": 0, "__block_size": 3}
+                ),
+            ]
+        )
+        leaves = [
+            Document(
+                id=leaf_id,
+                content=leaf_id,
+                score=score,
+                meta={"__parent_id": parent_id, "__level": 1, "__block_size": 1},
+            )
+            for leaf_id, parent_id, score in [("a", "p", 0.9), ("c", "q", 0.6), ("b", "p", 0.5)]
+        ]
+        retriever = AutoMergingRetriever(in_memory_doc_store, threshold=0.5)
+
+        result = retriever.run(documents=leaves)
+
+        assert [(doc.id, doc.score) for doc in result["documents"]] == [("p", 0.9), ("c", 0.6)]
+
+    def test_run_merged_score_carries_up_multiple_levels(self, in_memory_doc_store):
+        in_memory_doc_store.write_documents(
+            [
+                Document(id="r", content="abcd", meta={"__children_ids": ["p", "q"], "__level": 0, "__block_size": 4}),
+                Document(
+                    id="p",
+                    content="ab",
+                    meta={"__children_ids": ["a", "b"], "__parent_id": "r", "__level": 1, "__block_size": 2},
+                ),
+                Document(
+                    id="q",
+                    content="cd",
+                    meta={"__children_ids": ["c", "d"], "__parent_id": "r", "__level": 1, "__block_size": 2},
+                ),
+            ]
+        )
+        leaves = [
+            Document(
+                id=leaf_id,
+                content=leaf_id,
+                score=score,
+                meta={"__parent_id": parent_id, "__level": 2, "__block_size": 1},
+            )
+            for leaf_id, parent_id, score in [("a", "p", 0.3), ("b", "p", 0.8), ("c", "q", 0.7), ("d", "q", 0.2)]
+        ]
+        retriever = AutoMergingRetriever(in_memory_doc_store, threshold=0.5)
+
+        result = retriever.run(documents=leaves)
+
+        assert [(doc.id, doc.score) for doc in result["documents"]] == [("r", 0.8)]

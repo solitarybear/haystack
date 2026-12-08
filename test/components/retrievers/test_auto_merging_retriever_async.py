@@ -308,3 +308,28 @@ class TestAutoMergingRetrieverAsync:
         retriever = AutoMergingRetriever(document_store=nonclosable_document_store)
         await retriever.close_async()
         assert nonclosable_document_store.mock_calls == []
+
+    @pytest.mark.asyncio
+    async def test_run_async_merged_parent_keeps_best_child_score_and_rank(self, in_memory_doc_store):
+        in_memory_doc_store.write_documents(
+            [
+                Document(id="p", content="ab", meta={"__children_ids": ["a", "b"], "__level": 0, "__block_size": 2}),
+                Document(
+                    id="q", content="cde", meta={"__children_ids": ["c", "d", "e"], "__level": 0, "__block_size": 3}
+                ),
+            ]
+        )
+        leaves = [
+            Document(
+                id=leaf_id,
+                content=leaf_id,
+                score=score,
+                meta={"__parent_id": parent_id, "__level": 1, "__block_size": 1},
+            )
+            for leaf_id, parent_id, score in [("a", "p", 0.9), ("c", "q", 0.6), ("b", "p", 0.5)]
+        ]
+        retriever = AutoMergingRetriever(in_memory_doc_store, threshold=0.5)
+
+        result = await retriever.run_async(documents=leaves)
+
+        assert [(doc.id, doc.score) for doc in result["documents"]] == [("p", 0.9), ("c", 0.6)]
