@@ -4,7 +4,6 @@
 
 from collections import defaultdict
 from dataclasses import replace
-from math import inf
 from typing import Any
 
 from haystack import Document, component, default_from_dict, default_to_dict
@@ -144,8 +143,9 @@ class AutoMergingRetriever:
             counted once, keeping the one with the highest score. Each document must have the `__parent_id`,
             `__level`, and `__block_size` meta fields set by HierarchicalDocumentSplitter.
         :returns:
-            List of documents (could be a mix of different hierarchy levels), sorted by score, highest first.
-            A merged parent document gets the highest score among the matched children it replaces.
+            List of documents (could be a mix of different hierarchy levels) in the order of the input ranking.
+            A merged parent document takes the place of its best-ranked matched child and the highest score
+            among the matched children it replaces.
         :raises ValueError: If a document is missing the `__parent_id`, `__level`, or `__block_size` meta field.
         """
 
@@ -184,7 +184,7 @@ class AutoMergingRetriever:
                 # Calculate merge score
                 score = len(child_docs) / len(parent_doc.meta["__children_ids"])
                 if score > self.threshold:
-                    merged_docs.append(_merge_into_parent(parent_doc, child_docs))
+                    merged_docs.append(_merge_into_parent(parent_doc, child_docs, ranks))
                 else:
                     docs_to_return.extend(child_docs)  # Keep children separate
 
@@ -194,7 +194,9 @@ class AutoMergingRetriever:
             # Recursively try to merge the next level
             return _try_merge_level(pending_docs + merged_docs, docs_to_return)
 
-        return {"documents": _sort_by_score(_try_merge_level(_deduplicate_documents(documents), []))}
+        leaves = _deduplicate_documents(documents)
+        ranks = {doc.id: rank for rank, doc in enumerate(leaves)}
+        return {"documents": sorted(_try_merge_level(leaves, []), key=lambda doc: ranks[doc.id])}
 
     @component.output_types(documents=list[Document])
     async def run_async(self, documents: list[Document]) -> dict[str, list[Document]]:
@@ -209,8 +211,9 @@ class AutoMergingRetriever:
             counted once, keeping the one with the highest score. Each document must have the `__parent_id`,
             `__level`, and `__block_size` meta fields set by HierarchicalDocumentSplitter.
         :returns:
-            List of documents (could be a mix of different hierarchy levels), sorted by score, highest first.
-            A merged parent document gets the highest score among the matched children it replaces.
+            List of documents (could be a mix of different hierarchy levels) in the order of the input ranking.
+            A merged parent document takes the place of its best-ranked matched child and the highest score
+            among the matched children it replaces.
         :raises ValueError: If a document is missing the `__parent_id`, `__level`, or `__block_size` meta field.
         """
 
@@ -252,7 +255,7 @@ class AutoMergingRetriever:
                 # Calculate merge score
                 score = len(child_docs) / len(parent_doc.meta["__children_ids"])
                 if score > self.threshold:
-                    merged_docs.append(_merge_into_parent(parent_doc, child_docs))
+                    merged_docs.append(_merge_into_parent(parent_doc, child_docs, ranks))
                 else:
                     docs_to_return.extend(child_docs)  # Keep children separate
 
@@ -262,7 +265,9 @@ class AutoMergingRetriever:
             # Recursively try to merge the next level
             return await _try_merge_level(pending_docs + merged_docs, docs_to_return)
 
-        return {"documents": _sort_by_score(await _try_merge_level(_deduplicate_documents(documents), []))}
+        leaves = _deduplicate_documents(documents)
+        ranks = {doc.id: rank for rank, doc in enumerate(leaves)}
+        return {"documents": sorted(await _try_merge_level(leaves, []), key=lambda doc: ranks[doc.id])}
 
     def close(self) -> None:
         """
@@ -279,18 +284,13 @@ class AutoMergingRetriever:
             await self.document_store.close_async()
 
 
-def _merge_into_parent(parent_doc: Document, child_docs: list[Document]) -> Document:
+def _merge_into_parent(parent_doc: Document, child_docs: list[Document], ranks: dict[str, int]) -> Document:
     """
-    Return the parent that replaces `child_docs`, scored like its best-matching child.
+    Return the parent that replaces `child_docs`, ranked and scored like its best-matching child.
 
-    The parent comes from the Document Store without a score; without one it would rank below every unmerged leaf.
+    The parent comes from the Document Store without a score or a position in the input ranking. `ranks` maps each
+    document ID to its position in the input; the parent's entry is set to the best position among `child_docs`.
     """
+    ranks[parent_doc.id] = min(ranks[doc.id] for doc in child_docs)
     scores = [doc.score for doc in child_docs if doc.score is not None]
     return replace(parent_doc, score=max(scores)) if scores else parent_doc
-
-
-def _sort_by_score(documents: list[Document]) -> list[Document]:
-    """
-    Sort documents by score, highest first, keeping the input order for ties and documents without a score last.
-    """
-    return sorted(documents, key=lambda doc: doc.score if doc.score is not None else -inf, reverse=True)

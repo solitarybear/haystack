@@ -422,3 +422,20 @@ class TestAutoMergingRetriever:
         result = retriever.run(documents=leaves)
 
         assert [(doc.id, doc.score) for doc in result["documents"]] == [("r", 0.8)]
+
+    def test_run_merged_parent_takes_rank_of_best_child_without_scores(self, in_memory_doc_store):
+        in_memory_doc_store.write_documents(
+            [Document(id="p", content="ab", meta={"__children_ids": ["a", "b"], "__level": 0, "__block_size": 2})]
+        )
+        leaves = [
+            Document(id=leaf_id, content=leaf_id, meta={"__parent_id": parent_id, "__level": 1, "__block_size": 1})
+            for leaf_id, parent_id in [("a", "p"), ("x", "q"), ("b", "p")]
+        ]
+        in_memory_doc_store.write_documents(
+            [Document(id="q", content="xyz", meta={"__children_ids": ["x", "y", "z"], "__level": 0, "__block_size": 3})]
+        )
+        retriever = AutoMergingRetriever(in_memory_doc_store, threshold=0.5)
+
+        result = retriever.run(documents=leaves)
+
+        assert [doc.id for doc in result["documents"]] == ["p", "x"]

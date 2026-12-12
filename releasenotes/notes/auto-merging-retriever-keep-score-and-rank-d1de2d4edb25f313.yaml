@@ -2,10 +2,5 @@
 fixes:
   - |
     ``AutoMergingRetriever`` no longer drops the score of a merged parent document or moves it to the end of the
-    results. A merged parent now gets the highest score among the matched children it replaces, and the output is
-    sorted by score, highest first, so the most relevant match stays at the top.
-upgrade:
-  - |
-    ``AutoMergingRetriever.run`` and ``run_async`` now return documents sorted by score, highest first. Documents
-    without a score keep their previous relative order and come last. If you relied on merged parent documents
-    having ``score=None`` or being placed after the unmerged documents, update that code.
+    results. A merged parent now takes the position of its best-ranked matched child in the input ranking and the
+    highest score among the matched children it replaces, so the most relevant match stays at the top.
