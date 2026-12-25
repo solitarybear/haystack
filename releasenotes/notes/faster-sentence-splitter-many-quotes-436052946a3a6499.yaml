@@ -1,0 +1,5 @@
+---
+enhancements:
+  - |
+    ``SentenceSplitter``, and with it ``DocumentSplitter`` when it splits by sentence, is now faster on long documents
+    with many quotes. The resulting sentences are unchanged.

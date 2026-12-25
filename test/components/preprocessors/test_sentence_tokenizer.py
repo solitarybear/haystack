@@ -303,6 +303,19 @@ def test_split_sentences_performance() -> None:
     assert end - start < 3, f"Execution time exceeded 3 seconds: {end - start:.2f} seconds"
 
 
+def test_split_sentences_performance_with_many_quotes() -> None:
+    # the time must not grow with sentences x quotes: this text of roughly 250 KB has 12,000 sentences and 6,000 quotes
+    paragraph = 'She said "I will go." He nodded. "Are you sure?" she asked. Nobody spoke for a while. '
+    splitter = SentenceSplitter(keep_white_spaces=True)
+    start = time.time()
+    sentences = splitter.split_sentences(paragraph * 3000)
+    end = time.time()
+
+    expected = ['She said "I will go." ', "He nodded. ", '"Are you sure?" she asked. ', "Nobody spoke for a while. "]
+    assert [sentence["sentence"] for sentence in sentences] == expected * 3000
+    assert end - start < 3, f"Execution time exceeded 3 seconds: {end - start:.2f} seconds"
+
+
 def test_period_context_re_does_not_swallow_unexpected_errors() -> None:
     class FailingLanguageVars(CustomPunktLanguageVars):
         def __getattr__(self, name: str) -> Any:

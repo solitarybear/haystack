@@ -3,6 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import re
+from bisect import bisect_left
+from operator import itemgetter
 from pathlib import Path
 from typing import Any, Literal
 
@@ -252,7 +254,7 @@ class SentenceSplitter:
         :param text: The text containing the spans.
         :param span: Tuple of (start, end) positions for the current sentence span.
         :param next_span: Tuple of (start, end) positions for the next sentence span.
-        :param quote_spans: All quoted spans within text.
+        :param quote_spans: All quoted spans within text, in order of appearance.
         :returns:
             True if the spans needs to be joined.
         """
@@ -263,28 +265,30 @@ class SentenceSplitter:
         # look at where the sentence itself ends
         end = start + len(text[start:end].rstrip())
 
-        # sentence. sentence"\nsentence -> no split (end << quote_end)
-        # sentence.", sentence -> no split (end < quote_end)
-        # sentence?", sentence -> no split (end < quote_end)
-        if any(quote_start < end < quote_end for quote_start, quote_end in quote_spans):
-            # sentence boundary is inside a quote
-            return True
+        # quote spans are sorted and never overlap, so only the first one ending at or after the boundary can contain it
+        quote_index = bisect_left(quote_spans, end, key=itemgetter(1))
+        if quote_index < len(quote_spans) and quote_spans[quote_index][0] < end:
+            quote_end = quote_spans[quote_index][1]
 
-        # sentence." sentence -> split (end == quote_end)
-        # sentence?" sentence -> no split (end == quote_end)
-        if any(quote_start < end == quote_end and text[quote_end - 2] == "?" for quote_start, quote_end in quote_spans):
-            # question is cited
-            return True
+            # sentence. sentence"\nsentence -> no split (end << quote_end)
+            # sentence.", sentence -> no split (end < quote_end)
+            # sentence?", sentence -> no split (end < quote_end)
+            if end < quote_end:
+                # sentence boundary is inside a quote
+                return True
 
-        # sentence.", sentence -> no split (end == quote_end): widening the closing-char class (see
-        # period_context_re) moves the boundary just past the closing quote instead of leaving it inside,
-        # so anything other than whitespace directly after the quote continues the sentence.
-        if any(
-            quote_start < end == quote_end and quote_end < len(text) and not text[quote_end].isspace()
-            for quote_start, quote_end in quote_spans
-        ):
-            # e.g. `He said "Hi.", then left.` -> the punctuation continues the sentence
-            return True
+            # sentence." sentence -> split (end == quote_end)
+            # sentence?" sentence -> no split (end == quote_end)
+            if text[quote_end - 2] == "?":
+                # question is cited
+                return True
+
+            # sentence.", sentence -> no split (end == quote_end): widening the closing-char class (see
+            # period_context_re) moves the boundary just past the closing quote instead of leaving it inside,
+            # so anything other than whitespace directly after the quote continues the sentence.
+            if quote_end < len(text) and not text[quote_end].isspace():
+                # e.g. `He said "Hi.", then left.` -> the punctuation continues the sentence
+                return True
 
         if re.search(r"(^|\n)\s*\d{1,2}\.$", text[start:end]) is not None:
             # sentence ends with a numeration
